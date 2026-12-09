@@ -16,7 +16,7 @@ use crate::helpers::{
 };
 
 pub struct CommonSystemRecorder {
-    host_executor: HostNamespaceExecutor,
+    pub(crate) host_executor: HostNamespaceExecutor,
     report_dir: PathBuf,
 }
 
