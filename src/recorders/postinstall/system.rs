@@ -1,6 +1,9 @@
 use async_trait::async_trait;
+use bytesize::ByteSize;
 use futures::{FutureExt, future::join_all};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use walkdir::{WalkDir, os::unix::MetadataExt};
 
 use crate::helpers::{
     CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
@@ -70,7 +73,7 @@ impl SystemRecorder {
             self.record_shim_daemon_log().boxed(),
             self.record_shim_processes().boxed(),
             self.record_shim_scratch_usage().boxed(),
-            self.record_protect_state_listing().boxed(),
+            self.record_protect_state_usage().boxed(),
             self.record_containerd_config().boxed(),
             self.record_containerd_config_dump().boxed(),
             self.record_crio_config().boxed(),
@@ -275,21 +278,75 @@ impl SystemRecorder {
     /// du -h -d 1 /var/lib/edera/protect/tmp
     /// ```
     pub async fn record_shim_scratch_usage(&self) -> CheckResult {
-        self.common
-            .run_tool("du -h -d 1 /var/lib/edera/protect/tmp", &[])
-            .await
+        self.record_dir_usage("/var/lib/edera/protect/tmp").await
     }
 
-    /// Records the Edera Protect state directory, which shows the shim image cache size.
+    /// Records disk use of each entry in the Edera Protect state directory, which shows the shim
+    /// image cache size.
     ///
     /// Manual equivalent:
     /// ```sh
-    /// ls -la /var/lib/edera/protect
+    /// du -h -d 1 /var/lib/edera/protect
     /// ```
-    pub async fn record_protect_state_listing(&self) -> CheckResult {
-        self.common
-            .run_tool("ls -la /var/lib/edera/protect", &[])
-            .await
+    pub async fn record_protect_state_usage(&self) -> CheckResult {
+        self.record_dir_usage("/var/lib/edera/protect").await
+    }
+
+    /// Records the allocated size of each direct child of `dir`, then of `dir`, counted in blocks
+    /// like `du` and without crossing into other filesystems.
+    async fn record_dir_usage(&self, dir: &'static str) -> CheckResult {
+        let name = format!("Captured disk usage of {dir}");
+        let usage = self
+            .common
+            .host_executor
+            .spawn_in_host_ns(async move {
+                let root = Path::new(dir);
+                let mut children: BTreeMap<PathBuf, u64> = BTreeMap::new();
+                let mut total = 0u64;
+                let mut unreadable = 0usize;
+                for entry in WalkDir::new(root).same_file_system(true) {
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(e) if e.depth() == 0 => return Err(std::io::Error::from(e)),
+                        Err(_) => {
+                            unreadable += 1;
+                            continue;
+                        }
+                    };
+                    let Ok(metadata) = entry.metadata() else {
+                        unreadable += 1;
+                        continue;
+                    };
+                    let bytes = metadata.blocks() * 512;
+                    total += bytes;
+                    if let Some(child) = entry
+                        .path()
+                        .strip_prefix(root)
+                        .ok()
+                        .and_then(|rel| rel.components().next())
+                    {
+                        *children.entry(root.join(child)).or_default() += bytes;
+                    }
+                }
+                let mut out = String::new();
+                for (path, bytes) in &children {
+                    out.push_str(&format!("{}\t{}\n", ByteSize(*bytes), path.display()));
+                }
+                out.push_str(&format!("{}\t{}\n", ByteSize(total), root.display()));
+                if unreadable > 0 {
+                    out.push_str(&format!("{unreadable} entries could not be read\n"));
+                }
+                Ok(out)
+            })
+            .await;
+        match usage {
+            Ok(Ok(out)) => CheckResult::new_with_output(&name, Passed, Some(out)),
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                CheckResult::new(&name, Skipped("directory not found".to_string()))
+            }
+            Ok(Err(e)) => CheckResult::new(&name, Errored(e.to_string())),
+            Err(e) => CheckResult::new(&name, Errored(e.to_string())),
+        }
     }
 
     /// Records the containerd configuration file.
@@ -384,10 +441,13 @@ impl SystemRecorder {
     ///
     /// Manual equivalent:
     /// ```sh
-    /// ctr -n k8s.io tasks list
+    /// ctr --timeout 15s -n k8s.io tasks list
     /// ```
     pub async fn record_ctr_tasks(&self) -> CheckResult {
-        self.common.run_tool("ctr -n k8s.io tasks list", &[]).await
+        // ctr waits forever by default if containerd accepts the connection but never answers.
+        self.common
+            .run_tool("ctr --timeout 15s -n k8s.io tasks list", &[])
+            .await
     }
 
     /// Records the `oxenstored` journalctl log.
