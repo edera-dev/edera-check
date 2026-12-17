@@ -1,25 +1,14 @@
-use crate::{create_base_path, create_gzip_from, report_base_path, write_group_report};
 use edera_check::recorders::postinstall::system::SystemRecorder as postrecorder;
+use edera_check::report::{create_base_path, create_gzip_from, report_path, write_group_report};
 
 use anyhow::{Result, anyhow};
 use console::style;
 use edera_check::helpers::{CheckGroup, host_executor::HostNamespaceExecutor};
-use std::{env, path::PathBuf};
 
 pub async fn do_collect(report_dir: Option<String>, journal_since: String) -> Result<()> {
     let host_executor = HostNamespaceExecutor::new()?;
 
-    let hostname = host_executor
-        .spawn_in_host_ns(async { std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap() })
-        .await?;
-
-    let base_dir = if let Some(dir) = report_dir {
-        PathBuf::from(dir)
-    } else {
-        env::temp_dir()
-    };
-
-    let base_path = report_base_path(base_dir, hostname.trim(), "collect");
+    let base_path = report_path(&host_executor, report_dir, "collect").await?;
 
     let groups: Vec<Box<dyn CheckGroup>> = vec![Box::new(postrecorder::new(
         host_executor.clone(),
