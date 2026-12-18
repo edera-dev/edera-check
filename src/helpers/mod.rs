@@ -4,6 +4,7 @@ pub mod disk;
 pub mod host_executor;
 pub mod iommu;
 pub mod kernel;
+pub mod packages;
 pub mod services;
 
 pub use check_id::CheckId;
@@ -73,6 +74,10 @@ pub struct CheckResult {
     /// output_to_record is an optional field used to return output that should be recorded into an
     /// information bundle
     pub output_to_record: Option<RecordedOutput>,
+
+    /// note is something the user must act on even though the check passed, such as a package
+    /// to install before Edera Protect.
+    pub note: Option<String>,
 }
 
 #[derive(Default, Clone, Debug, PartialEq, clap::ValueEnum)]
@@ -112,6 +117,7 @@ impl CheckResult {
             id,
             result,
             output_to_record: output_to_record.map(RecordedOutput::Text),
+            note: None,
         }
     }
 
@@ -120,7 +126,13 @@ impl CheckResult {
             id,
             result,
             output_to_record: Some(RecordedOutput::Streamed),
+            note: None,
         }
+    }
+
+    pub fn with_note(mut self, note: String) -> Self {
+        self.note = Some(note);
+        self
     }
 }
 
@@ -185,6 +197,9 @@ impl CheckGroupResult {
                 CheckResultValue::Failed(_) => println!("{}", style(s).red().dim()),
                 CheckResultValue::Errored(_) => println!("{}", style(s).red().dim()),
                 CheckResultValue::Skipped(_) => println!("{}", style(s).yellow().dim()),
+            }
+            if let Some(note) = &check_result.note {
+                println!("      {} {}", WARN, style(note).yellow());
             }
         }
     }

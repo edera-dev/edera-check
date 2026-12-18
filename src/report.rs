@@ -212,7 +212,10 @@ pub fn write_group_report(id: &str, result: &CheckGroupResult, path: &Path) -> R
         match check.output_to_record.as_ref() {
             Some(RecordedOutput::Text(text)) => fs::write(&path, text),
             Some(RecordedOutput::Streamed) => Ok(()),
-            None => fs::write(&path, format!("{}", check.result)),
+            None => match &check.note {
+                Some(note) => fs::write(&path, format!("{}\n{note}", check.result)),
+                None => fs::write(&path, format!("{}", check.result)),
+            },
         }
         .with_context(|| format!("failed to write to {}", path.display()))?;
     }

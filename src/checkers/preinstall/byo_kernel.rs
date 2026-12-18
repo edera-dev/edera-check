@@ -2,12 +2,13 @@ use crate::helpers::{
     BaseHypervisor, CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     host_executor::HostNamespaceExecutor,
-    kernel as khelper,
+    kernel as khelper, packages,
 };
 
 use async_trait::async_trait;
 use futures::{FutureExt, future::join_all};
 use procfs::sys::kernel;
+use std::fs;
 
 const GROUP_IDENTIFIER: &str = "byokernel";
 const NAME: &str = "Bring-Your-Own Kernel Checks";
@@ -136,11 +137,33 @@ impl BYOKernelChecks {
                 return CheckResult::new(id, Errored(format!("getting kernel modules {e}")));
             }
         };
-        if !remaining.is_empty() {
-            return CheckResult::new(id, Failed(format!("missing {:?}", remaining)));
+        if remaining.is_empty() {
+            return CheckResult::new(id, Passed);
         }
 
-        CheckResult::new(id, Passed)
+        let package = self
+            .host_executor
+            .spawn_in_host_ns({
+                let remaining = remaining.clone();
+                async move {
+                    let os_release = fs::read_to_string("/etc/os-release").ok()?;
+                    packages::kernel_modules_package(
+                        packages::os_release_value(&os_release, "ID")?,
+                        &khelper::kernel_release().ok()?,
+                        &remaining,
+                    )
+                }
+            })
+            .await
+            .ok()
+            .flatten();
+        packages::missing_unless_installable(
+            &self.host_executor,
+            id,
+            format!("missing {:?}", remaining),
+            package,
+        )
+        .await
     }
 }
 

@@ -3,6 +3,7 @@ use crate::helpers::{
     CheckResultValue::{Errored, Failed, Passed},
     disk::available_space,
     host_executor::HostNamespaceExecutor,
+    packages::PackageManager,
 };
 
 use async_trait::async_trait;
@@ -211,35 +212,19 @@ impl SystemChecks {
         }
     }
 
-    /// Checks that at least one supported package manager is present in PATH,
-    /// as the installer requires one to install system packages.
+    /// Checks that the package manager of the host's distribution, as `/etc/os-release` names
+    /// it, is in PATH, as the installer requires it to install system packages.
     async fn has_package_manager_bin(&self) -> CheckResult {
         let id = CheckId::PackageManagerBinary;
-        let found = self
+        let manager = self
             .host_executor
-            .spawn_in_host_ns(async {
-                ["dnf", "yum", "zypper", "apt-get", "apk"]
-                    .iter()
-                    .any(|bin| {
-                        std::process::Command::new(bin)
-                            .arg("--version")
-                            .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .status()
-                            .map(|s| s.success())
-                            .unwrap_or(false)
-                    })
-            })
-            .await
-            .unwrap_or(false);
+            .spawn_in_host_ns(async { PackageManager::for_host() })
+            .await;
 
-        if found {
-            CheckResult::new(id, Passed)
-        } else {
-            CheckResult::new(
-                id,
-                Errored("no supported package manager found in PATH (tried: dnf, yum, zypper, apt-get, apk)".into()),
-            )
+        match manager {
+            Ok(Ok(_)) => CheckResult::new(id, Passed),
+            Ok(Err(e)) => CheckResult::new(id, Errored(e.to_string())),
+            Err(e) => CheckResult::new(id, Errored(format!("finding the package manager: {e}"))),
         }
     }
 
