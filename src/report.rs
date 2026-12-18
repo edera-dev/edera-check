@@ -208,7 +208,7 @@ pub fn write_group_report(id: &str, result: &CheckGroupResult, path: &Path) -> R
     fs::create_dir_all(&path).with_context(|| format!("could not create {}", path.display()))?;
 
     for check in result.results.iter() {
-        let path = path.join(report_file_name(&check.name));
+        let path = path.join(report_file_name(&check.id.to_string()));
         match check.output_to_record.as_ref() {
             Some(RecordedOutput::Text(text)) => fs::write(&path, text),
             Some(RecordedOutput::Streamed) => Ok(()),

@@ -1,5 +1,5 @@
 use crate::helpers::{
-    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     host_executor::HostNamespaceExecutor,
     iommu::hardware_iommu_problem,
@@ -55,14 +55,14 @@ impl IOMMUChecks {
     ///   || echo "no IOMMU"
     /// ```
     async fn check_iommu(&self) -> CheckResult {
-        let name = String::from("IOMMU Support");
+        let id = CheckId::IommuSupport;
 
         match hardware_iommu_problem(&self.host_executor).await {
-            Ok(None) => CheckResult::new(&name, Passed),
-            Ok(Some(problem)) => CheckResult::new(&name, Failed(problem)),
+            Ok(None) => CheckResult::new(id, Passed),
+            Ok(Some(problem)) => CheckResult::new(id, Failed(problem)),
             Err(e) => {
                 debug!("Error: {}", e);
-                CheckResult::new(&name, Errored(e.to_string()))
+                CheckResult::new(id, Errored(e.to_string()))
             }
         }
     }

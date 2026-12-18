@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use walkdir::{WalkDir, os::unix::MetadataExt};
 
 use crate::helpers::{
-    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed, Skipped},
     host_executor::HostNamespaceExecutor,
 };
@@ -220,7 +220,7 @@ impl SystemRecorder {
         match self.common.record_file(&PathBuf::from(file)).await {
             Some(result) => result,
             None => CheckResult::new(
-                &format!("Captured {file}"),
+                CheckId::Captured(file.to_string()),
                 Skipped("file not found".to_string()),
             ),
         }
@@ -263,11 +263,13 @@ impl SystemRecorder {
                 self.common.run_tool(tool, &[&pids.join(",")]).await
             }
             Ok(Ok(_)) => CheckResult::new(
-                &format!("Captured {tool}"),
+                CheckId::Captured(tool.to_string()),
                 Skipped("no containerd-shim-edera processes running".to_string()),
             ),
-            Ok(Err(e)) => CheckResult::new(&format!("Captured {tool}"), Errored(e.to_string())),
-            Err(e) => CheckResult::new(&format!("Captured {tool}"), Errored(e.to_string())),
+            Ok(Err(e)) => {
+                CheckResult::new(CheckId::Captured(tool.to_string()), Errored(e.to_string()))
+            }
+            Err(e) => CheckResult::new(CheckId::Captured(tool.to_string()), Errored(e.to_string())),
         }
     }
 
@@ -295,7 +297,7 @@ impl SystemRecorder {
     /// Records the allocated size of each direct child of `dir`, then of `dir`, counted in blocks
     /// like `du` and without crossing into other filesystems.
     async fn record_dir_usage(&self, dir: &'static str) -> CheckResult {
-        let name = format!("Captured disk usage of {dir}");
+        let id = CheckId::Captured(format!("disk usage of {dir}"));
         let usage = self
             .common
             .host_executor
@@ -340,12 +342,12 @@ impl SystemRecorder {
             })
             .await;
         match usage {
-            Ok(Ok(out)) => CheckResult::new_with_output(&name, Passed, Some(out)),
+            Ok(Ok(out)) => CheckResult::new_with_output(id, Passed, Some(out)),
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                CheckResult::new(&name, Skipped("directory not found".to_string()))
+                CheckResult::new(id, Skipped("directory not found".to_string()))
             }
-            Ok(Err(e)) => CheckResult::new(&name, Errored(e.to_string())),
-            Err(e) => CheckResult::new(&name, Errored(e.to_string())),
+            Ok(Err(e)) => CheckResult::new(id, Errored(e.to_string())),
+            Err(e) => CheckResult::new(id, Errored(e.to_string())),
         }
     }
 
@@ -361,7 +363,7 @@ impl SystemRecorder {
             Some(result) => result,
             // Absent on CRI-O hosts.
             None => CheckResult::new(
-                &format!("Captured {file}"),
+                CheckId::Captured(file.to_string()),
                 Skipped("file not found".to_string()),
             ),
         }
@@ -385,7 +387,7 @@ impl SystemRecorder {
     /// ```
     pub async fn record_crio_config(&self) -> CheckResult {
         let dir = "/etc/crio/crio.conf.d";
-        let name = format!("Captured {dir}");
+        let id = CheckId::Captured(dir.to_string());
         let content = self
             .common
             .host_executor
@@ -406,13 +408,13 @@ impl SystemRecorder {
             })
             .await;
         match content {
-            Ok(Ok(out)) => CheckResult::new_with_output(&name, Passed, Some(out)),
+            Ok(Ok(out)) => CheckResult::new_with_output(id, Passed, Some(out)),
             // Absent on containerd hosts.
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                CheckResult::new(&name, Skipped("directory not found".to_string()))
+                CheckResult::new(id, Skipped("directory not found".to_string()))
             }
-            Ok(Err(e)) => CheckResult::new(&name, Errored(e.to_string())),
-            Err(e) => CheckResult::new(&name, Errored(e.to_string())),
+            Ok(Err(e)) => CheckResult::new(id, Errored(e.to_string())),
+            Err(e) => CheckResult::new(id, Errored(e.to_string())),
         }
     }
 
@@ -494,7 +496,7 @@ impl SystemRecorder {
             Some(result) => result,
             // Absent on KVM hosts.
             None => CheckResult::new(
-                &format!("Captured {file}"),
+                CheckId::Captured(file.to_string()),
                 Skipped("file not found".to_string()),
             ),
         }
@@ -533,7 +535,7 @@ impl SystemRecorder {
         match self.common.record_file(&PathBuf::from(file)).await {
             Some(result) => result,
             None => CheckResult::new(
-                &format!("Captured {file}"),
+                CheckId::Captured(file.to_string()),
                 Skipped("file not found".to_string()),
             ),
         }

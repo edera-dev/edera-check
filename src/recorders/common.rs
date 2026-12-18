@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::helpers::{
-    CheckResult,
+    CheckId, CheckResult,
     CheckResultValue::{Errored, Passed, Skipped},
     host_executor::HostNamespaceExecutor,
     report_file_name,
@@ -32,21 +32,21 @@ impl CommonSystemRecorder {
     /// Runs the given command + args in host namespaces and streams its stdout, unmodified,
     /// to the check's report file. `extra_args` are appended but left out of the check name.
     pub async fn run_tool(&self, tool: &str, extra_args: &[&str]) -> CheckResult {
-        let name = format!("Captured {tool}");
+        let id = CheckId::Captured(tool.to_string());
         let mut tool_args: Vec<String> = tool.split(" ").map(|s| s.to_string()).collect();
         let cmd = tool_args.remove(0);
         tool_args.extend(extra_args.iter().map(|s| s.to_string()));
 
         // Opened here, not in the host namespace closure, so the file lands in the report
         // directory as this process's mount namespace sees it.
-        let report_file = self.report_dir.join(report_file_name(&name));
+        let report_file = self.report_dir.join(report_file_name(&id.to_string()));
         let stdout = match fs::create_dir_all(&self.report_dir)
             .and_then(|_| fs::File::create(&report_file))
         {
             Ok(f) => f,
             Err(e) => {
                 return CheckResult::new(
-                    &name,
+                    id,
                     Errored(format!("failed to create {}: {e}", report_file.display())),
                 );
             }
@@ -67,31 +67,31 @@ impl CommonSystemRecorder {
             .await
         {
             Ok(output) => output,
-            Err(e) => return CheckResult::new(&name, Skipped(e.to_string())),
+            Err(e) => return CheckResult::new(id, Skipped(e.to_string())),
         };
 
         let output = match output {
             Ok(output) => output,
-            Err(e) => return CheckResult::new(&name, Skipped(e.to_string())),
+            Err(e) => return CheckResult::new(id, Skipped(e.to_string())),
         };
 
         if !output.status.success() {
             let error_message = String::from_utf8_lossy(&output.stderr);
-            return CheckResult::new(&name, Skipped(error_message.to_string()));
+            return CheckResult::new(id, Skipped(error_message.to_string()));
         }
 
-        CheckResult::new_streamed(&name, Passed)
+        CheckResult::new_streamed(id, Passed)
     }
 
     /// Captures the content of a given file on the host.
     pub async fn record_file(&self, file: &Path) -> Option<CheckResult> {
-        self.record_file_as(file, format!("Captured {}", file.display()))
+        self.record_file_as(file, CheckId::Captured(file.display().to_string()))
             .await
     }
 
     /// Captures the content of a given file on the host, under a check name that does not
     /// follow from the path.
-    async fn record_file_as(&self, file: &Path, name: String) -> Option<CheckResult> {
+    async fn record_file_as(&self, file: &Path, id: CheckId) -> Option<CheckResult> {
         let local_file = file.to_path_buf();
 
         self.host_executor
@@ -104,7 +104,7 @@ impl CommonSystemRecorder {
                     Ok(b) => b,
                     Err(e) => {
                         return Some(CheckResult::new(
-                            &name,
+                            id,
                             Errored(format!("failed to read {}: {e}", local_file.display())),
                         ));
                     }
@@ -121,9 +121,9 @@ impl CommonSystemRecorder {
                 };
 
                 match content {
-                    Ok(c) => Some(CheckResult::new_with_output(&name, Passed, Some(c))),
+                    Ok(c) => Some(CheckResult::new_with_output(id, Passed, Some(c))),
                     Err(e) => Some(CheckResult::new(
-                        &name,
+                        id,
                         Errored(format!("failed to decode {}: {e}", local_file.display())),
                     )),
                 }
@@ -149,15 +149,17 @@ impl CommonSystemRecorder {
     /// dmidecode
     /// ```
     pub async fn record_dmidecode(&self) -> CheckResult {
-        const NAME: &str = "Captured dmidecode";
+        let id = CheckId::Captured("dmidecode".to_string());
 
+        let in_host = id.clone();
         self.host_executor
-            .spawn_in_host_ns(async {
+            .spawn_in_host_ns(async move {
+                let id = in_host;
                 let ep_bytes = match std::fs::read("/sys/firmware/dmi/tables/smbios_entry_point") {
                     Ok(b) => b,
                     Err(e) => {
                         return CheckResult::new(
-                            NAME,
+                            id,
                             Skipped(format!("could not read smbios_entry_point: {e}")),
                         );
                     }
@@ -167,7 +169,7 @@ impl CommonSystemRecorder {
                     Ok(ep) => ep,
                     Err(e) => {
                         return CheckResult::new(
-                            NAME,
+                            id,
                             Skipped(format!("could not parse DMI entry point: {e:?}")),
                         );
                     }
@@ -177,7 +179,7 @@ impl CommonSystemRecorder {
                     Ok(b) => b,
                     Err(e) => {
                         return CheckResult::new(
-                            NAME,
+                            id,
                             Skipped(format!("could not read DMI table: {e}")),
                         );
                     }
@@ -191,10 +193,10 @@ impl CommonSystemRecorder {
                     }
                 }
 
-                CheckResult::new_with_output(NAME, Passed, Some(output.trim().to_string()))
+                CheckResult::new_with_output(id, Passed, Some(output.trim().to_string()))
             })
             .await
-            .unwrap_or_else(|e| CheckResult::new(NAME, Skipped(e.to_string())))
+            .unwrap_or_else(|e| CheckResult::new(id, Skipped(e.to_string())))
     }
 
     /// Records CPU hardware details and feature flags.
@@ -239,7 +241,7 @@ impl CommonSystemRecorder {
             }
         }
         CheckResult::new(
-            "Record grub config",
+            CheckId::RecordGrubConfig,
             Skipped(format!("no grub config found in {:?}", files)),
         )
     }
@@ -252,11 +254,11 @@ impl CommonSystemRecorder {
     /// zcat /proc/config.gz || cat /boot/config-$(uname -r)
     /// ```
     pub async fn record_kernel_cfg(&self) -> CheckResult {
-        let name = "Record kernel config";
+        let id = CheckId::RecordKernelConfig;
         // Get kernel version
         //
         let Ok(kver) = self.current_kernel_version().await else {
-            return CheckResult::new(name, Errored("failed to find kernel version".to_string()));
+            return CheckResult::new(id, Errored("failed to find kernel version".to_string()));
         };
 
         let files = ["/proc/config.gz", &format!("boot/config-{kver}")];
@@ -267,7 +269,7 @@ impl CommonSystemRecorder {
             }
         }
         CheckResult::new(
-            name,
+            id,
             Skipped(format!("no kernel config found in {:?}", files)),
         )
     }
@@ -279,19 +281,19 @@ impl CommonSystemRecorder {
     /// cut -d' ' -f1 /proc/modules
     /// ```
     pub async fn record_loaded_modules(&self) -> CheckResult {
-        let name = "Record current host kernel loaded modules";
+        let id = CheckId::RecordLoadedModules;
         match self
             .host_executor
             .spawn_in_host_ns(async move { procfs::KernelModules::current() })
             .await
         {
             Ok(Ok(list)) => CheckResult::new_with_output(
-                name,
+                id,
                 Passed,
                 Some(list.0.into_keys().collect::<Vec<_>>().join("\n")),
             ),
-            Ok(Err(e)) => CheckResult::new(name, Errored(e.to_string())),
-            Err(e) => CheckResult::new(name, Skipped(e.to_string())),
+            Ok(Err(e)) => CheckResult::new(id, Errored(e.to_string())),
+            Err(e) => CheckResult::new(id, Skipped(e.to_string())),
         }
     }
 
@@ -342,7 +344,7 @@ impl CommonSystemRecorder {
         // leader stays in the container's mount namespace.
         self.record_file_as(
             Path::new("/proc/thread-self/mounts"),
-            "Captured /proc/mounts".to_string(),
+            CheckId::Captured("/proc/mounts".to_string()),
         )
         .await
         .expect("/proc/thread-self/mounts not found")
@@ -357,7 +359,7 @@ impl CommonSystemRecorder {
     pub async fn record_mountinfo(&self) -> CheckResult {
         self.record_file_as(
             Path::new("/proc/thread-self/mountinfo"),
-            "Captured /proc/self/mountinfo".to_string(),
+            CheckId::Captured("/proc/self/mountinfo".to_string()),
         )
         .await
         .expect("/proc/thread-self/mountinfo not found")
@@ -370,7 +372,7 @@ impl CommonSystemRecorder {
     /// ip -d link show
     /// ```
     pub async fn record_links(&self) -> CheckResult {
-        const NAME: &str = "Captured network links";
+        let id = CheckId::Captured("network links".to_string());
         match self
             .host_executor
             .spawn_in_host_ns(async {
@@ -395,9 +397,9 @@ impl CommonSystemRecorder {
             })
             .await
         {
-            Ok(Ok(text)) => CheckResult::new_with_output(NAME, Passed, Some(text)),
-            Ok(Err(e)) => CheckResult::new(NAME, Skipped(e)),
-            Err(e) => CheckResult::new(NAME, Skipped(e.to_string())),
+            Ok(Ok(text)) => CheckResult::new_with_output(id, Passed, Some(text)),
+            Ok(Err(e)) => CheckResult::new(id, Skipped(e)),
+            Err(e) => CheckResult::new(id, Skipped(e.to_string())),
         }
     }
 
@@ -408,7 +410,7 @@ impl CommonSystemRecorder {
     /// ip route show && ip -6 route show
     /// ```
     pub async fn record_routes(&self) -> CheckResult {
-        const NAME: &str = "Captured network routes";
+        let id = CheckId::Captured("network routes".to_string());
         match self
             .host_executor
             .spawn_in_host_ns(async {
@@ -435,9 +437,9 @@ impl CommonSystemRecorder {
             })
             .await
         {
-            Ok(Ok(text)) => CheckResult::new_with_output(NAME, Passed, Some(text)),
-            Ok(Err(e)) => CheckResult::new(NAME, Skipped(e)),
-            Err(e) => CheckResult::new(NAME, Skipped(e.to_string())),
+            Ok(Ok(text)) => CheckResult::new_with_output(id, Passed, Some(text)),
+            Ok(Err(e)) => CheckResult::new(id, Skipped(e)),
+            Err(e) => CheckResult::new(id, Skipped(e.to_string())),
         }
     }
 
@@ -448,7 +450,7 @@ impl CommonSystemRecorder {
     /// ip neigh show
     /// ```
     pub async fn record_neighbours(&self) -> CheckResult {
-        const NAME: &str = "Captured network neighbours";
+        let id = CheckId::Captured("network neighbours".to_string());
         match self
             .host_executor
             .spawn_in_host_ns(async {
@@ -473,9 +475,9 @@ impl CommonSystemRecorder {
             })
             .await
         {
-            Ok(Ok(text)) => CheckResult::new_with_output(NAME, Passed, Some(text)),
-            Ok(Err(e)) => CheckResult::new(NAME, Skipped(e)),
-            Err(e) => CheckResult::new(NAME, Skipped(e.to_string())),
+            Ok(Ok(text)) => CheckResult::new_with_output(id, Passed, Some(text)),
+            Ok(Err(e)) => CheckResult::new(id, Skipped(e)),
+            Err(e) => CheckResult::new(id, Skipped(e.to_string())),
         }
     }
 
@@ -487,7 +489,7 @@ impl CommonSystemRecorder {
     /// nft -j list ruleset
     /// ```
     pub async fn record_nftables_ruleset(&self) -> CheckResult {
-        const NAME: &str = "Captured nftables ruleset";
+        let id = CheckId::Captured("nftables ruleset".to_string());
 
         match self
             .host_executor
@@ -496,9 +498,9 @@ impl CommonSystemRecorder {
             })
             .await
         {
-            Ok(Ok(json)) => CheckResult::new_with_output(NAME, Passed, Some(json)),
-            Ok(Err(e)) => CheckResult::new(NAME, Skipped(e.to_string())),
-            Err(e) => CheckResult::new(NAME, Skipped(e.to_string())),
+            Ok(Ok(json)) => CheckResult::new_with_output(id, Passed, Some(json)),
+            Ok(Err(e)) => CheckResult::new(id, Skipped(e.to_string())),
+            Err(e) => CheckResult::new(id, Skipped(e.to_string())),
         }
     }
 

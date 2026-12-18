@@ -1,5 +1,5 @@
 use crate::helpers::{
-    BaseHypervisor, CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    BaseHypervisor, CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     host_executor::HostNamespaceExecutor,
     kernel as khelper,
@@ -80,16 +80,16 @@ impl PostinstallKernelChecks {
     /// uname -r  # must be >= 5.15.0
     /// ```
     async fn version_is_good(&self) -> CheckResult {
-        let name = String::from("Host Kernel Version Is Good");
+        let id = CheckId::PostinstallKernelVersion;
         let floor = kernel::Version::new(KVER_FLOOR_MAJOR, KVER_FLOOR_MINOR, KVER_FLOOR_PATCH);
 
         let passed = khelper::host_kver_above_floor(&self.host_executor, floor).await;
 
         match passed {
-            Err(e) => CheckResult::new(&name, Errored(e.to_string())),
-            Ok(true) => CheckResult::new(&name, Passed),
+            Err(e) => CheckResult::new(id, Errored(e.to_string())),
+            Ok(true) => CheckResult::new(id, Passed),
             Ok(false) => CheckResult::new(
-                &name,
+                id,
                 Failed(String::from("current kernel version is unsupported")),
             ),
         }
@@ -109,7 +109,7 @@ impl PostinstallKernelChecks {
     /// done
     /// ```
     async fn has_modules(&self) -> CheckResult {
-        let name = String::from("Host Has Necessary Modules");
+        let id = CheckId::PostinstallKernelModules;
 
         let required_modules: Vec<String> = self
             .required_modules
@@ -121,7 +121,7 @@ impl PostinstallKernelChecks {
         let remaining = match khelper::find_builtins(&self.host_executor, &required_modules).await {
             Ok(r) => r,
             Err(e) => {
-                return CheckResult::new(&name, Errored(format!("getting kernel builtins {e}")));
+                return CheckResult::new(id, Errored(format!("getting kernel builtins {e}")));
             }
         };
 
@@ -129,7 +129,7 @@ impl PostinstallKernelChecks {
         let remaining = match khelper::find_loaded(&self.host_executor, &remaining).await {
             Ok(r) => r,
             Err(e) => {
-                return CheckResult::new(&name, Errored(format!("getting kernel modules {e}")));
+                return CheckResult::new(id, Errored(format!("getting kernel modules {e}")));
             }
         };
 
@@ -137,14 +137,14 @@ impl PostinstallKernelChecks {
         let remaining = match khelper::find_loadable(&self.host_executor, &remaining).await {
             Ok(r) => r,
             Err(e) => {
-                return CheckResult::new(&name, Errored(format!("getting kernel modules {e}")));
+                return CheckResult::new(id, Errored(format!("getting kernel modules {e}")));
             }
         };
         if !remaining.is_empty() {
-            return CheckResult::new(&name, Failed(format!("missing {:?}", remaining)));
+            return CheckResult::new(id, Failed(format!("missing {:?}", remaining)));
         }
 
-        CheckResult::new(&name, Passed)
+        CheckResult::new(id, Passed)
     }
 }
 

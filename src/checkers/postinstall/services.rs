@@ -3,7 +3,7 @@ use futures::{FutureExt, future::join_all};
 use log::debug;
 
 use crate::helpers::{
-    BaseHypervisor, CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    BaseHypervisor, CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     host_executor::HostNamespaceExecutor,
     services as svchelpers,
@@ -63,18 +63,17 @@ impl ServiceChecks {
     /// # or on OpenRC: rc-service protect-daemon status
     /// ```
     async fn check_daemon(&self) -> CheckResult {
-        let name = "Protect daemon status";
+        let id = CheckId::ProtectDaemonStatus;
         let sname = "protect-daemon";
         let init = svchelpers::detect_init_system(&self.host_executor).await;
         debug!("detected init system: {:?}\n", init);
 
         match svchelpers::is_running(&self.host_executor, sname.into(), init).await {
-            Ok(true) => CheckResult::new(name, Passed),
-            Ok(false) => CheckResult::new(name, Failed(format!("{} not running", &sname))),
-            Err(e) => CheckResult::new(
-                name,
-                Errored(format!("failed to check service {sname}: {e}")),
-            ),
+            Ok(true) => CheckResult::new(id, Passed),
+            Ok(false) => CheckResult::new(id, Failed(format!("{} not running", &sname))),
+            Err(e) => {
+                CheckResult::new(id, Errored(format!("failed to check service {sname}: {e}")))
+            }
         }
     }
 
@@ -86,18 +85,17 @@ impl ServiceChecks {
     /// # or on OpenRC: rc-service protect-storage status
     /// ```
     async fn check_storage(&self) -> CheckResult {
-        let name = "Protect storage daemon status";
+        let id = CheckId::ProtectStorageStatus;
         let sname = "protect-storage";
         let init = svchelpers::detect_init_system(&self.host_executor).await;
         debug!("detected init system: {:?}\n", init);
 
         match svchelpers::is_running(&self.host_executor, sname.into(), init).await {
-            Ok(true) => CheckResult::new(name, Passed),
-            Ok(false) => CheckResult::new(name, Failed(format!("{} not running", &sname))),
-            Err(e) => CheckResult::new(
-                name,
-                Errored(format!("failed to check service {sname}: {e}")),
-            ),
+            Ok(true) => CheckResult::new(id, Passed),
+            Ok(false) => CheckResult::new(id, Failed(format!("{} not running", &sname))),
+            Err(e) => {
+                CheckResult::new(id, Errored(format!("failed to check service {sname}: {e}")))
+            }
         }
     }
 
@@ -109,18 +107,17 @@ impl ServiceChecks {
     /// # or on OpenRC: rc-service protect-network status
     /// ```
     async fn check_network(&self) -> CheckResult {
-        let name = "Protect network daemon status";
+        let id = CheckId::ProtectNetworkStatus;
         let sname = "protect-network";
         let init = svchelpers::detect_init_system(&self.host_executor).await;
         debug!("detected init system: {:?}\n", init);
 
         match svchelpers::is_running(&self.host_executor, sname.into(), init).await {
-            Ok(true) => CheckResult::new(name, Passed),
-            Ok(false) => CheckResult::new(name, Failed(format!("{} not running", &sname))),
-            Err(e) => CheckResult::new(
-                name,
-                Errored(format!("failed to check service {sname}: {e}")),
-            ),
+            Ok(true) => CheckResult::new(id, Passed),
+            Ok(false) => CheckResult::new(id, Failed(format!("{} not running", &sname))),
+            Err(e) => {
+                CheckResult::new(id, Errored(format!("failed to check service {sname}: {e}")))
+            }
         }
     }
 }
