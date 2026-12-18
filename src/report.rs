@@ -103,7 +103,7 @@ pub async fn create_gzip_from(
     host_executor: HostNamespaceExecutor,
 ) -> Result<()> {
     let mut archive_path = base_path.clone();
-    archive_path.set_extension("tar.gz");
+    archive_path.as_mut_os_string().push(".tar.gz");
 
     let collected = base_path.clone();
     let targz_content = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
