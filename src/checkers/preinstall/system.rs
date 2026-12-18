@@ -3,6 +3,7 @@ use crate::helpers::{
     CheckResultValue::{Errored, Failed, Passed},
     disk::available_space,
     host_executor::HostNamespaceExecutor,
+    packages::PackageManager,
 };
 
 use async_trait::async_trait;
@@ -217,19 +218,7 @@ impl SystemChecks {
         let id = CheckId::PackageManagerBinary;
         let found = self
             .host_executor
-            .spawn_in_host_ns(async {
-                ["dnf", "yum", "zypper", "apt-get", "apk"]
-                    .iter()
-                    .any(|bin| {
-                        std::process::Command::new(bin)
-                            .arg("--version")
-                            .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .status()
-                            .map(|s| s.success())
-                            .unwrap_or(false)
-                    })
-            })
+            .spawn_in_host_ns(async { PackageManager::find().is_some() })
             .await
             .unwrap_or(false);
 

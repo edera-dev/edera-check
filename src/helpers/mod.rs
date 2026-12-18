@@ -4,6 +4,7 @@ pub mod disk;
 pub mod host_executor;
 pub mod iommu;
 pub mod kernel;
+pub mod packages;
 pub mod services;
 
 pub use check_id::CheckId;
