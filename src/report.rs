@@ -26,8 +26,9 @@ pub async fn report_path(
     stage: &str,
 ) -> Result<PathBuf> {
     let hostname = host_executor
-        .spawn_in_host_ns(async { std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap() })
-        .await?;
+        .spawn_in_host_ns(async { std::fs::read_to_string("/proc/sys/kernel/hostname") })
+        .await?
+        .context("failed to read the host name")?;
 
     let base_dir = if let Some(dir) = report_dir {
         PathBuf::from(dir)
