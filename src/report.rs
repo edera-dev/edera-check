@@ -1,22 +1,20 @@
 use crate::helpers::{
     CheckGroup, CheckGroupCategory, CheckGroupResult,
-    CheckResultValue::{Errored, Failed, Passed},
+    CheckResultValue::{Errored, Failed},
     RecordedOutput,
     host_executor::HostNamespaceExecutor,
     report_file_name,
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
-use console::{Emoji, style};
 use flate2::{Compression, write::GzEncoder};
 use log::debug;
 use std::{
-    env, fs,
+    collections::HashSet,
+    env, fmt, fs,
     path::{Path, PathBuf},
 };
-
-static SPARKLE: Emoji = Emoji("✨", "[*]");
 
 /// Returns the directory that a `stage` run collects its report in, under `report_dir` or the
 /// temporary directory, named for the host.
@@ -39,69 +37,110 @@ pub async fn report_path(
     Ok(report_base_path(base_dir, hostname.trim(), stage))
 }
 
-/// Runs each group, writes its results to the report at `base_path`, and fails if a
-/// Required group did not pass.
+/// The check IDs that were asked for but match no group.
+#[derive(Debug)]
+pub struct UnknownCheckIds(pub Vec<String>);
+
+impl fmt::Display for UnknownCheckIds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unknown check id: {}", self.0.join(", "))
+    }
+}
+
+impl std::error::Error for UnknownCheckIds {}
+
+/// Returns the groups to run, in category order: only those in `only_checks` when it is not
+/// empty, and none in `skip_checks`. Fails if `only_checks` names a group that is not in `groups`.
+pub fn select(
+    mut groups: Vec<Box<dyn CheckGroup>>,
+    only_checks: &[String],
+    skip_checks: &[String],
+) -> Result<Vec<Box<dyn CheckGroup>>, UnknownCheckIds> {
+    if !only_checks.is_empty() {
+        let valid_ids: HashSet<_> = groups.iter().map(|g| g.id().to_string()).collect();
+        let unknown: Vec<String> = only_checks
+            .iter()
+            .filter(|id| !valid_ids.contains(*id))
+            .cloned()
+            .collect();
+        if !unknown.is_empty() {
+            return Err(UnknownCheckIds(unknown));
+        }
+        groups.retain(|group| only_checks.contains(&group.id().to_string()));
+    }
+    groups.retain(|group| !skip_checks.contains(&group.id().to_string()));
+
+    groups.sort_by_key(|g| g.category());
+    Ok(groups)
+}
+
+/// A group's result from a run.
+#[derive(Debug)]
+pub struct GroupReport {
+    pub id: String,
+    pub category: CheckGroupCategory,
+    pub result: CheckGroupResult,
+}
+
+/// The result of each group in a run, and the report archive the run wrote.
+#[derive(Debug)]
+pub struct RunReport {
+    pub groups: Vec<GroupReport>,
+    pub archive: PathBuf,
+}
+
+impl RunReport {
+    /// Whether no Required group failed or errored.
+    pub fn required_passed(&self) -> bool {
+        self.groups.iter().all(|g| {
+            g.category != CheckGroupCategory::Required
+                || !matches!(g.result.result, Failed(_) | Errored(_))
+        })
+    }
+}
+
+/// The progress of a run, for callers that show it as it happens.
+pub enum RunEvent<'a> {
+    Started(&'a dyn CheckGroup),
+    Finished(&'a GroupReport),
+}
+
+/// Runs each group, calls `on_event` as each one starts and finishes, writes the results to
+/// the report at `base_path`, and archives the report.
 pub async fn run_groups(
     groups: Vec<Box<dyn CheckGroup>>,
     base_path: PathBuf,
     host_executor: &HostNamespaceExecutor,
-    stage: &str,
-) -> Result<()> {
-    let mut required_groups_result = Passed;
-    let mut all_groups_result = Passed;
-
+    mut on_event: impl FnMut(RunEvent<'_>) + Send,
+) -> Result<RunReport> {
     create_base_path(&base_path).map_err(|e| anyhow!("failed to create bundle base path: {e}"))?;
-    // Run each check group
+
+    let mut reports = Vec::with_capacity(groups.len());
     for group in groups {
-        println!(
-            "{} {} [{}] - {}",
-            style("Running Group").cyan(),
-            style(group.name()).cyan().bold(),
-            style(group.category()).white().bold(),
-            group.description()
-        );
-
-        let check_group_result = group.run().await;
-
-        check_group_result.log_individual_checks();
-
-        check_group_result.log_group(group.category());
-
-        // Set final result to Failed if we failed and aren't already in an Errored state
-        // However, do not allow Optional groups to count towards Errored or Failed state.
-        if matches!(check_group_result.result, Failed(_)) {
-            if matches!(group.category(), CheckGroupCategory::Required)
-                && !matches!(required_groups_result, Errored(_))
-            {
-                required_groups_result = Failed(String::from("group failed"));
-            } else if !matches!(all_groups_result, Errored(_)) {
-                all_groups_result = Failed(String::from("group failed"));
-            }
-        }
-
-        if matches!(check_group_result.result, Errored(_)) {
-            if matches!(group.category(), CheckGroupCategory::Required) {
-                required_groups_result = Errored(String::from("group errored"));
-            } else {
-                all_groups_result = Errored(String::from("group errored"));
-            }
-        }
-
-        write_group_report(group, &check_group_result, &base_path)?;
+        on_event(RunEvent::Started(group.as_ref()));
+        let report = GroupReport {
+            id: group.id().to_string(),
+            category: group.category(),
+            result: group.run().await,
+        };
+        on_event(RunEvent::Finished(&report));
+        write_group_report(&report.id, &report.result, &base_path)?;
+        reports.push(report);
     }
 
-    create_gzip_from(base_path, host_executor.clone()).await?;
-
-    match required_groups_result {
-        Errored(_) | Failed(_) => bail!("Required {stage} checks did not pass"),
-        _ => Ok(()),
-    }
+    let archive = create_gzip_from(base_path, host_executor.clone()).await?;
+    Ok(RunReport {
+        groups: reports,
+        archive,
+    })
 }
 
+/// Archives the report at `base_path` on the host, removes `base_path`, and returns the
+/// archive's path.
 pub async fn create_gzip_from(
     base_path: PathBuf,
     host_executor: HostNamespaceExecutor,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let mut archive_path = base_path.clone();
     archive_path.as_mut_os_string().push(".tar.gz");
 
@@ -143,13 +182,7 @@ pub async fn create_gzip_from(
     fs::remove_dir_all(&collected)
         .with_context(|| format!("failed to remove results directory {}", collected.display()))?;
 
-    println!(
-        "{} {} Report saved: {}",
-        SPARKLE,
-        style("All Done!").green(),
-        style(archive_path.display()).cyan()
-    );
-    Ok(())
+    Ok(archive_path)
 }
 
 fn report_base_path(base_dir: PathBuf, hostname: &str, stage: &str) -> PathBuf {
@@ -170,12 +203,8 @@ pub fn create_base_path(base_path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn write_group_report(
-    group: Box<dyn CheckGroup>,
-    result: &CheckGroupResult,
-    path: &Path,
-) -> Result<()> {
-    let path = path.join(group.id());
+pub fn write_group_report(id: &str, result: &CheckGroupResult, path: &Path) -> Result<()> {
+    let path = path.join(id);
     fs::create_dir_all(&path).with_context(|| format!("could not create {}", path.display()))?;
 
     for check in result.results.iter() {
@@ -188,4 +217,21 @@ pub fn write_group_report(
         .with_context(|| format!("failed to write to {}", path.display()))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_send<T: Send>(_: &T) {}
+
+    #[allow(dead_code)]
+    fn run_groups_is_send(host_executor: &HostNamespaceExecutor) {
+        assert_send(&run_groups(
+            Vec::new(),
+            PathBuf::new(),
+            host_executor,
+            |_| {},
+        ));
+    }
 }

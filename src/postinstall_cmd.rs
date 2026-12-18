@@ -4,7 +4,7 @@ use edera_check::checkers::postinstall::{
 };
 use edera_check::checkers::preinstall::kvm::KvmChecks;
 
-use crate::booted_under_edera;
+use crate::{booted_under_edera, run_and_print};
 use edera_check::recorders::postinstall::system::SystemRecorder as postrecorder;
 
 use anyhow::Result;
@@ -13,8 +13,8 @@ use console::style;
 use edera_check::helpers::{BaseHypervisor, CheckGroup, host_executor::HostNamespaceExecutor};
 use edera_check::report;
 
-use anyhow::bail;
-use std::{collections::HashSet, process};
+use anyhow::{anyhow, bail};
+use std::process;
 
 pub async fn do_postinstall(
     list_only: bool,
@@ -117,24 +117,9 @@ pub async fn do_postinstall(
         println!("The information collected will remain on this host.");
     }
 
-    // If only-checks is specified, only include checks that match the provided ID.
-    if !only_checks.is_empty() {
-        let valid_ids: HashSet<_> = groups.iter().map(|g| g.id().to_string()).collect();
-        let unknown: Vec<&str> = only_checks
-            .iter()
-            .filter(|id| !valid_ids.contains(*id))
-            .map(String::as_str)
-            .collect();
-        if !unknown.is_empty() {
-            bail!(
-                "unknown check id: {}. Run `edera-check postinstall list-checks` for the valid checks",
-                unknown.join(", ")
-            );
-        }
-        groups.retain(|group| only_checks.contains(&group.id().to_string()));
-    }
+    let groups = report::select(groups, &only_checks, &[]).map_err(|e| {
+        anyhow!("{e}. Run `edera-check postinstall list-checks` for the valid checks")
+    })?;
 
-    groups.sort_by_key(|g| g.category());
-
-    report::run_groups(groups, base_path, &host_executor, "postinstall").await
+    run_and_print(groups, base_path, &host_executor, "postinstall").await
 }

@@ -1,8 +1,9 @@
-use crate::{PreinstallAction, PreinstallArgs, booted_under_edera};
-use anyhow::Result;
+use crate::{PreinstallAction, PreinstallArgs, booted_under_edera, finish_run, print_event};
+use anyhow::{Result, anyhow};
 use console::style;
 
 use edera_check::helpers::host_executor::HostNamespaceExecutor;
+use edera_check::report::UnknownCheckIds;
 use edera_check::{preinstall, report};
 
 use anyhow::bail;
@@ -27,18 +28,20 @@ pub async fn do_preinstall(args: PreinstallArgs) -> Result<()> {
     // this is effectively a silent no-op.
     let host_executor = HostNamespaceExecutor::new()?;
 
-    let base_path = report::report_path(&host_executor, report_dir, "preinstall").await?;
-
-    let groups = preinstall::check_groups(
-        &host_executor,
-        run_checks_for,
+    let options = preinstall::Options {
+        hypervisor: run_checks_for,
         byo_kernel,
         record_hostinfo,
-        &base_path,
-        &skip_checks,
-    )?;
+        only_checks,
+        skip_checks,
+        report_dir,
+    };
 
     if list_only {
+        let base_path =
+            report::report_path(&host_executor, options.report_dir.clone(), "preinstall").await?;
+        let groups = preinstall::check_groups(&host_executor, &options, &base_path)
+            .map_err(list_checks_hint)?;
         let id_w = groups
             .iter()
             .map(|g| g.id().len())
@@ -98,7 +101,16 @@ pub async fn do_preinstall(args: PreinstallArgs) -> Result<()> {
         println!("The information collected will remain on this host.");
     }
 
-    let groups = preinstall::select(groups, &only_checks, &skip_checks)?;
+    let run = preinstall::run(&host_executor, &options, print_event)
+        .await
+        .map_err(|e| match e.downcast::<UnknownCheckIds>() {
+            Ok(unknown) => list_checks_hint(unknown),
+            Err(e) => e,
+        })?;
 
-    report::run_groups(groups, base_path, &host_executor, "preinstall").await
+    finish_run(&run, "preinstall")
+}
+
+fn list_checks_hint(e: UnknownCheckIds) -> anyhow::Error {
+    anyhow!("{e}. Run `edera-check preinstall list-checks` for the valid checks")
 }

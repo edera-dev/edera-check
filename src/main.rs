@@ -3,12 +3,19 @@ mod postinstall_cmd;
 mod preinstall_cmd;
 
 use clap::{ArgAction, Args, Parser, Subcommand};
-use console::style;
-use edera_check::helpers::{BaseHypervisor, host_executor::HostNamespaceExecutor};
+use console::{Emoji, style};
+use edera_check::helpers::{BaseHypervisor, CheckGroup, host_executor::HostNamespaceExecutor};
+use edera_check::report::{self, RunEvent, RunReport};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use nix::unistd::Uid;
-use std::{fs, path::Path, process};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process,
+};
+
+static SPARKLE: Emoji = Emoji("✨", "[*]");
 
 #[derive(Parser)]
 #[command(name = "edera-check")]
@@ -170,4 +177,55 @@ async fn booted_under_edera(
         })
         .await
         .context("failed to check Edera boot status")
+}
+
+fn print_group_start(group: &dyn CheckGroup) {
+    println!(
+        "{} {} [{}] - {}",
+        style("Running Group").cyan(),
+        style(group.name()).cyan().bold(),
+        style(group.category()).white().bold(),
+        group.description()
+    );
+}
+
+fn print_report_saved(archive: &Path) {
+    println!(
+        "{} {} Report saved: {}",
+        SPARKLE,
+        style("All Done!").green(),
+        style(archive.display()).cyan()
+    );
+}
+
+fn print_event(event: RunEvent<'_>) {
+    match event {
+        RunEvent::Started(group) => print_group_start(group),
+        RunEvent::Finished(group) => {
+            group.result.log_individual_checks();
+            group.result.log_group(&group.category);
+        }
+    }
+}
+
+/// Prints where the report of a `stage` run is, and fails if a Required group did not pass.
+fn finish_run(run: &RunReport, stage: &str) -> Result<()> {
+    print_report_saved(&run.archive);
+
+    if !run.required_passed() {
+        bail!("Required {stage} checks did not pass");
+    }
+    Ok(())
+}
+
+/// Runs the groups of a `stage` run, prints their results, and fails if a Required group did
+/// not pass.
+async fn run_and_print(
+    groups: Vec<Box<dyn CheckGroup>>,
+    base_path: PathBuf,
+    host_executor: &HostNamespaceExecutor,
+    stage: &str,
+) -> Result<()> {
+    let run = report::run_groups(groups, base_path, host_executor, print_event).await?;
+    finish_run(&run, stage)
 }
