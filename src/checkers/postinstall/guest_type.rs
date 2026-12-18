@@ -1,5 +1,5 @@
 use crate::helpers::{
-    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     host_executor::HostNamespaceExecutor,
 };
@@ -50,7 +50,7 @@ impl GuestTypeChecks {
     /// cat /sys/hypervisor/guest_type  # must read "PVH" for PVH support, otherwise only PV supported.
     /// ```
     async fn check_guest_support(&self) -> CheckResult {
-        let name = String::from("Guest Type Support");
+        let id = CheckId::GuestTypeSupport;
         match self
             .host_executor
             .spawn_in_host_ns(async {
@@ -59,9 +59,9 @@ impl GuestTypeChecks {
             })
             .await
         {
-            Ok(true) => CheckResult::new(&name, Passed),
-            Ok(false) => CheckResult::new(&name, Failed("PVH guests not supported".into())),
-            Err(e) => CheckResult::new(&name, Errored(format!("Error: {}", e))),
+            Ok(true) => CheckResult::new(id, Passed),
+            Ok(false) => CheckResult::new(id, Failed("PVH guests not supported".into())),
+            Err(e) => CheckResult::new(id, Errored(format!("Error: {}", e))),
         }
     }
 }

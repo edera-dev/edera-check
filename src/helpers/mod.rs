@@ -1,9 +1,13 @@
+pub mod check_id;
 pub mod cpu;
 pub mod disk;
 pub mod host_executor;
 pub mod iommu;
 pub mod kernel;
+pub mod packages;
 pub mod services;
+
+pub use check_id::CheckId;
 
 use async_trait::async_trait;
 use console::{Emoji, style};
@@ -19,6 +23,7 @@ static ERROR: Emoji = Emoji("❌", "[X]");
 /// error while executing.
 ///
 /// Failed and Errored should contain a descriptive string explaining the result.
+#[derive(Debug)]
 pub enum CheckResultValue {
     Passed,
     Failed(String),
@@ -57,11 +62,11 @@ impl fmt::Display for CheckGroupCategory {
     }
 }
 
-/// CheckResult is the end result of an individual check. It carries the name of the individual
-/// check as well as the end result.
+/// CheckResult is the end result of an individual check. It carries the identity of the
+/// individual check as well as the end result.
+#[derive(Debug)]
 pub struct CheckResult {
-    /// name is the name of the individual check
-    pub name: String,
+    pub id: CheckId,
 
     /// result is the final result of an individual check
     pub result: CheckResultValue,
@@ -78,6 +83,7 @@ pub enum BaseHypervisor {
     Kvm,
 }
 
+#[derive(Debug)]
 pub enum RecordedOutput {
     Text(String),
     /// The check already wrote its output to its report file, at `report_file_name(name)`.
@@ -94,25 +100,25 @@ pub fn report_file_name(check_name: &str) -> String {
 }
 
 impl CheckResult {
-    pub fn new(name: &str, result: CheckResultValue) -> Self {
-        Self::new_with_output(name, result, None)
+    pub fn new(id: CheckId, result: CheckResultValue) -> Self {
+        Self::new_with_output(id, result, None)
     }
 
     pub fn new_with_output(
-        name: &str,
+        id: CheckId,
         result: CheckResultValue,
         output_to_record: Option<String>,
     ) -> Self {
         Self {
-            name: name.to_string(),
+            id,
             result,
             output_to_record: output_to_record.map(RecordedOutput::Text),
         }
     }
 
-    pub fn new_streamed(name: &str, result: CheckResultValue) -> Self {
+    pub fn new_streamed(id: CheckId, result: CheckResultValue) -> Self {
         Self {
-            name: name.to_string(),
+            id,
             result,
             output_to_record: Some(RecordedOutput::Streamed),
         }
@@ -121,6 +127,7 @@ impl CheckResult {
 
 /// CheckGroupResult is the result for a top-level group of checks. The result field is calculated
 /// from the set of individual checks within that group.
+#[derive(Debug)]
 pub struct CheckGroupResult {
     /// name is the name of the group of checks
     pub name: String,
@@ -136,13 +143,13 @@ pub struct CheckGroupResult {
 impl CheckGroupResult {
     /// log_group is a pretty-print helper to log the result of the group based on what the result
     /// value is.
-    pub fn log_group(&self, category: CheckGroupCategory) {
+    pub fn log_group(&self, category: &CheckGroupCategory) {
         let name = &self.name;
         let result = &self.result;
         let s = format!("{}: {}", name, result);
         match result {
             CheckResultValue::Passed => println!("{} {}", CHECK, style(s).green().bold()),
-            CheckResultValue::Failed(_) | CheckResultValue::Errored(_) => match &category {
+            CheckResultValue::Failed(_) | CheckResultValue::Errored(_) => match category {
                 CheckGroupCategory::Optional(opt) => println!(
                     "{} {}\n{} {} [Optional]",
                     WARN,
@@ -171,7 +178,7 @@ impl CheckGroupResult {
     /// within a group.
     pub fn log_individual_checks(&self) {
         for check_result in self.results.iter() {
-            let name = &check_result.name;
+            let name = &check_result.id;
             let result = &check_result.result;
             let s = format!("    • {}: {}", name, result);
             match result {
@@ -186,7 +193,7 @@ impl CheckGroupResult {
 
 /// CheckGroup is a trait representing a group of checks.
 #[async_trait]
-pub trait CheckGroup {
+pub trait CheckGroup: Send + Sync {
     /// name is the name of the check group
     fn name(&self) -> &str;
 

@@ -1,5 +1,5 @@
 use crate::helpers::{
-    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     host_executor::HostNamespaceExecutor,
     kernel as khelper,
@@ -64,12 +64,12 @@ impl KernelChecks {
     /// done
     /// ```
     async fn has_modules(&self) -> CheckResult {
-        let name = String::from("Host Has Necessary Modules");
+        let id = CheckId::KernelModules;
 
         let required_modules: Vec<String> =
             REQUIRED_MODULES.iter().map(|s| s.to_string()).collect();
 
-        khelper::check_modules(name, &self.host_executor, &required_modules).await
+        khelper::check_modules(id, &self.host_executor, &required_modules).await
     }
 }
 

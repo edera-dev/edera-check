@@ -1,5 +1,5 @@
 use crate::helpers::{
-    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     disk::available_space,
     host_executor::HostNamespaceExecutor,
@@ -48,7 +48,9 @@ impl SystemChecks {
     }
 
     async fn enough_disk(&self, mount_path: String, free_thresh: u64) -> CheckResult {
-        let name = format!("Enough Disk Space for {}", &mount_path);
+        let id = CheckId::EnoughDiskSpace {
+            mount: mount_path.clone(),
+        };
         let result = match self
             .host_executor
             .spawn_in_host_ns(async move {
@@ -71,7 +73,7 @@ impl SystemChecks {
             Ok(result) => result,
             Err(e) => Errored(e.to_string()),
         };
-        CheckResult::new(&name, result)
+        CheckResult::new(id, result)
     }
 }
 

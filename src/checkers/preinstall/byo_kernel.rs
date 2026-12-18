@@ -1,13 +1,14 @@
 use crate::helpers::{
-    BaseHypervisor, CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    BaseHypervisor, CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     host_executor::HostNamespaceExecutor,
-    kernel as khelper,
+    kernel as khelper, packages,
 };
 
 use async_trait::async_trait;
 use futures::{FutureExt, future::join_all};
 use procfs::sys::kernel;
+use std::fs;
 
 const GROUP_IDENTIFIER: &str = "byokernel";
 const NAME: &str = "Bring-Your-Own Kernel Checks";
@@ -74,16 +75,16 @@ impl BYOKernelChecks {
     /// uname -r  # must be >= 5.15.0
     /// ```
     async fn version_is_good(&self) -> CheckResult {
-        let name = String::from("Host Kernel Version Is Good");
+        let id = CheckId::ByoKernelVersion;
         let floor = kernel::Version::new(KVER_FLOOR_MAJOR, KVER_FLOOR_MINOR, KVER_FLOOR_PATCH);
 
         let passed = khelper::host_kver_above_floor(&self.host_executor, floor).await;
 
         match passed {
-            Err(e) => CheckResult::new(&name, Errored(e.to_string())),
-            Ok(true) => CheckResult::new(&name, Passed),
+            Err(e) => CheckResult::new(id, Errored(e.to_string())),
+            Ok(true) => CheckResult::new(id, Passed),
             Ok(false) => CheckResult::new(
-                &name,
+                id,
                 Failed(String::from("current kernel version is unsupported")),
             ),
         }
@@ -103,7 +104,7 @@ impl BYOKernelChecks {
     /// done
     /// ```
     async fn has_modules(&self) -> CheckResult {
-        let name = String::from("Host Has Necessary Modules");
+        let id = CheckId::ByoKernelModules;
 
         let required_modules: Vec<String> = match self.hypervisor {
             BaseHypervisor::Xen => REQUIRED_MODULES_XEN,
@@ -117,7 +118,7 @@ impl BYOKernelChecks {
         let remaining = match khelper::find_builtins(&self.host_executor, &required_modules).await {
             Ok(r) => r,
             Err(e) => {
-                return CheckResult::new(&name, Errored(format!("getting kernel builtins {e}")));
+                return CheckResult::new(id, Errored(format!("getting kernel builtins {e}")));
             }
         };
 
@@ -125,7 +126,7 @@ impl BYOKernelChecks {
         let remaining = match khelper::find_loaded(&self.host_executor, &remaining).await {
             Ok(r) => r,
             Err(e) => {
-                return CheckResult::new(&name, Errored(format!("getting kernel modules {e}")));
+                return CheckResult::new(id, Errored(format!("getting kernel modules {e}")));
             }
         };
 
@@ -133,14 +134,33 @@ impl BYOKernelChecks {
         let remaining = match khelper::find_loadable(&self.host_executor, &remaining).await {
             Ok(r) => r,
             Err(e) => {
-                return CheckResult::new(&name, Errored(format!("getting kernel modules {e}")));
+                return CheckResult::new(id, Errored(format!("getting kernel modules {e}")));
             }
         };
-        if !remaining.is_empty() {
-            return CheckResult::new(&name, Failed(format!("missing {:?}", remaining)));
+        if remaining.is_empty() {
+            return CheckResult::new(id, Passed);
         }
 
-        CheckResult::new(&name, Passed)
+        let package = self
+            .host_executor
+            .spawn_in_host_ns(async {
+                let os_release = fs::read_to_string("/etc/os-release").ok()?;
+                let release = fs::read_to_string("/proc/sys/kernel/osrelease").ok()?;
+                packages::kernel_modules_package(
+                    packages::os_release_id(&os_release)?,
+                    release.trim(),
+                )
+            })
+            .await
+            .ok()
+            .flatten();
+        packages::missing_unless_installable(
+            &self.host_executor,
+            id,
+            format!("missing {:?}", remaining),
+            package,
+        )
+        .await
     }
 }
 
