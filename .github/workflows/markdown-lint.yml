@@ -26,20 +26,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: true
 
-      - name: generate cultivator token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        id: generate-token
-        with:
-          app-id: "${{ secrets.EDERA_CULTIVATION_APP_ID }}"
-          private-key: "${{ secrets.EDERA_CULTIVATION_APP_PRIVATE_KEY }}"
-          # Scope to only what reviewdog's github-pr-review reporter needs:
-          # posting review comments on the PR.
-          permission-pull-requests: write
-
       - name: markdownlint
         uses: step-security/action-markdownlint@c91b7c102591cac31fa35dbb9dfd6ab31da5e4fa
         with:
-          GITHUB_TOKEN: "${{ steps.generate-token.outputs.token }}"
+          GITHUB_TOKEN: "${{ github.token }}"
           reporter: github-pr-review
           level: warning
           fail_level: error
