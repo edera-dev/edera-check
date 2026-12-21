@@ -1,18 +1,18 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
 use flate2::read::GzDecoder;
 use procfs::Current;
 use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 use crate::helpers::{
     CheckId, CheckResult,
     CheckResultValue::{Errored, Passed, Skipped},
     host_executor::HostNamespaceExecutor,
-    report_file_name,
+    kernel, report_file_name,
 };
 
 pub struct CommonSystemRecorder {
@@ -506,19 +506,7 @@ impl CommonSystemRecorder {
 
     async fn current_kernel_version(&self) -> Result<String> {
         self.host_executor
-            .spawn_in_host_ns(async {
-                let output = Command::new("uname")
-                    .arg("-r")
-                    .output()
-                    .expect("Failed to execute command");
-
-                if !output.status.success() {
-                    let error_message = String::from_utf8_lossy(&output.stderr);
-                    bail!("{}", error_message);
-                }
-
-                Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-            })
+            .spawn_in_host_ns(async { kernel::kernel_release() })
             .await?
     }
 }
