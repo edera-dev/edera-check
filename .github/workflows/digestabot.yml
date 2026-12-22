@@ -29,12 +29,12 @@ jobs:
       with:
         persist-credentials: false
 
+    # Authenticates through the workflow's OIDC token; no stored key.
     - name: generate cultivator token
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
       id: generate-token
       with:
-        app-id: "${{ secrets.EDERA_CULTIVATION_APP_ID }}"
-        private-key: "${{ secrets.EDERA_CULTIVATION_APP_PRIVATE_KEY }}"
+        client-id: "${{ vars.EDERA_CULTIVATION_APP_CLIENT_ID }}"
         # Scope to what digestabot needs: push the update branch (contents)
         # and open the PR (pull-requests).
         permission-contents: write

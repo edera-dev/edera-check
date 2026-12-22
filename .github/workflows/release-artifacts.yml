@@ -177,15 +177,6 @@ jobs:
           name: ${{ matrix.binary }}-${{ matrix.platform.os }}-${{ matrix.platform.arch }}-${{ matrix.platform.libc }}
           path: target/assets/${{ matrix.binary }}_*
 
-      - name: Generate cultivator token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        id: generate-token
-        with:
-          app-id: "${{ secrets.EDERA_CULTIVATION_APP_ID }}"
-          private-key: "${{ secrets.EDERA_CULTIVATION_APP_PRIVATE_KEY }}"
-          # Scope to what `gh release upload` needs: write release assets.
-          permission-contents: write
-
       - name: 'Upload release artifacts with retry'
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         with:
@@ -196,4 +187,4 @@ jobs:
             cd target/assets
             gh release upload "${{ github.event.release.tag_name }}" --clobber ./*
         env:
-          GITHUB_TOKEN: "${{ steps.generate-token.outputs.token }}"
+          GITHUB_TOKEN: "${{ github.token }}"
