@@ -1,5 +1,5 @@
 use crate::helpers::{
-    CheckResult,
+    CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     host_executor::HostNamespaceExecutor,
 };
@@ -26,9 +26,18 @@ pub async fn host_kver_above_floor(
     Ok(true)
 }
 
+/// The release of the running kernel, as `uname -r` prints it. Run it in the host namespace.
+pub fn kernel_release() -> Result<String> {
+    let output = Command::new("uname").arg("-r").output()?;
+    if !output.status.success() {
+        bail!("{}", String::from_utf8_lossy(&output.stderr));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
 /// The kernel treats `-` and `_` in a module name as the same character, and `/proc/modules`
 /// always prints `_`, while module files are often named with `-`.
-fn normalize_module_name(name: &str) -> String {
+pub fn normalize_module_name(name: &str) -> String {
     name.replace('-', "_")
 }
 
@@ -54,14 +63,10 @@ pub async fn find_builtins(
     let builtins = host_executor
         .spawn_in_host_ns(async move {
             // Get kernel version
-            let output = Command::new("uname").arg("-r").output()?;
-
-            if !output.status.success() {
-                let error_message = String::from_utf8_lossy(&output.stderr);
-                bail!("{}", error_message);
-            }
-            let kernel_version = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            let path = PathBuf::from(format!("/lib/modules/{kernel_version}/modules.builtin"));
+            let path = PathBuf::from(format!(
+                "/lib/modules/{}/modules.builtin",
+                kernel_release()?
+            ));
             fs::read_to_string(path).map_err(|e| anyhow::anyhow!(e))
         })
         .await??;
@@ -121,13 +126,7 @@ pub async fn find_loadable(
     let mut modules_to_find: Vec<String> = required_modules.to_owned();
     let dep_file = host_executor
         .spawn_in_host_ns(async move {
-            let output = Command::new("uname").arg("-r").output()?;
-            if !output.status.success() {
-                let error_message = String::from_utf8_lossy(&output.stderr);
-                bail!("{}", error_message);
-            }
-            let kernel_version = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            let path = PathBuf::from(format!("/lib/modules/{kernel_version}/modules.dep"));
+            let path = PathBuf::from(format!("/lib/modules/{}/modules.dep", kernel_release()?));
             fs::read_to_string(path).map_err(|e| anyhow::anyhow!(e))
         })
         .await??;
@@ -147,9 +146,9 @@ pub async fn find_loadable(
 
 /// Try to check if a group of modules exist on a system through checking builtins,
 /// loaded, then loadable modules. This function is gonna be called by a check identified
-/// by parent_check_name
+/// by id
 pub async fn check_modules(
-    parent_check_name: String,
+    id: CheckId,
     host_executor: &HostNamespaceExecutor,
     required_modules: &[String],
 ) -> CheckResult {
@@ -157,10 +156,7 @@ pub async fn check_modules(
     let remaining = match find_builtins(host_executor, required_modules).await {
         Ok(r) => r,
         Err(e) => {
-            return CheckResult::new(
-                &parent_check_name,
-                Errored(format!("getting kernel builtins {e}")),
-            );
+            return CheckResult::new(id, Errored(format!("getting kernel builtins {e}")));
         }
     };
 
@@ -168,10 +164,7 @@ pub async fn check_modules(
     let remaining = match find_loaded(host_executor, &remaining).await {
         Ok(r) => r,
         Err(e) => {
-            return CheckResult::new(
-                &parent_check_name,
-                Errored(format!("getting kernel modules {e}")),
-            );
+            return CheckResult::new(id, Errored(format!("getting kernel modules {e}")));
         }
     };
 
@@ -180,20 +173,14 @@ pub async fn check_modules(
     let remaining = match find_loadable(host_executor, &remaining).await {
         Ok(r) => r,
         Err(e) => {
-            return CheckResult::new(
-                &parent_check_name,
-                Errored(format!("getting kernel modules {e}")),
-            );
+            return CheckResult::new(id, Errored(format!("getting kernel modules {e}")));
         }
     };
     if !remaining.is_empty() {
-        return CheckResult::new(
-            &parent_check_name,
-            Failed(format!("missing {:?}", remaining)),
-        );
+        return CheckResult::new(id, Failed(format!("missing {:?}", remaining)));
     }
 
-    CheckResult::new(&parent_check_name, Passed)
+    CheckResult::new(id, Passed)
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 use crate::helpers::{
-    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     host_executor::HostNamespaceExecutor,
 };
@@ -29,7 +29,7 @@ impl MemoryChecks {
     /// awk '/MemTotal/ { if ($2 >= 4194304) print "OK"; else print "FAIL" }' /proc/meminfo
     /// ```
     async fn enough_memory(&self) -> CheckResult {
-        let name = String::from("Enough Memory");
+        let id = CheckId::EnoughMemory;
 
         let total_mem = match self
             .host_executor
@@ -43,7 +43,7 @@ impl MemoryChecks {
         {
             Ok(mem) => mem,
             Err(e) => {
-                return CheckResult::new(&name, Errored(e.to_string()));
+                return CheckResult::new(id, Errored(e.to_string()));
             }
         };
 
@@ -58,7 +58,7 @@ impl MemoryChecks {
             );
             result = Failed(reason);
         }
-        CheckResult::new(&name, result)
+        CheckResult::new(id, result)
     }
 }
 

@@ -3,7 +3,7 @@ use futures::{FutureExt, future::join_all};
 use log::debug;
 
 use crate::helpers::{
-    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     host_executor::HostNamespaceExecutor,
     services as svchelpers,
@@ -53,18 +53,17 @@ impl KubeChecks {
     /// # or on OpenRC: rc-service protect-cri status
     /// ```
     async fn check_cri(&self) -> CheckResult {
-        let name = "Protect CRI daemon status";
+        let id = CheckId::ProtectCriStatus;
         let sname = "protect-cri";
         let init = svchelpers::detect_init_system(&self.host_executor).await;
         debug!("detected init system: {:?}\n", init);
 
         match svchelpers::is_running(&self.host_executor, sname.into(), init).await {
-            Ok(true) => CheckResult::new(name, Passed),
-            Ok(false) => CheckResult::new(name, Failed(format!("{} not running", &sname))),
-            Err(e) => CheckResult::new(
-                name,
-                Errored(format!("failed to check service {sname}: {e}")),
-            ),
+            Ok(true) => CheckResult::new(id, Passed),
+            Ok(false) => CheckResult::new(id, Failed(format!("{} not running", &sname))),
+            Err(e) => {
+                CheckResult::new(id, Errored(format!("failed to check service {sname}: {e}")))
+            }
         }
     }
 
@@ -76,18 +75,17 @@ impl KubeChecks {
     /// # or on OpenRC: rc-service kubelet status
     /// ```
     async fn check_kubelet(&self) -> CheckResult {
-        let name = "kubelet status";
+        let id = CheckId::KubeletStatus;
         let sname = "kubelet";
         let init = svchelpers::detect_init_system(&self.host_executor).await;
         debug!("detected init system: {:?}\n", init);
 
         match svchelpers::is_running(&self.host_executor, sname.into(), init).await {
-            Ok(true) => CheckResult::new(name, Passed),
-            Ok(false) => CheckResult::new(name, Failed(format!("{} not running", &sname))),
-            Err(e) => CheckResult::new(
-                name,
-                Errored(format!("failed to check service {sname}: {e}")),
-            ),
+            Ok(true) => CheckResult::new(id, Passed),
+            Ok(false) => CheckResult::new(id, Failed(format!("{} not running", &sname))),
+            Err(e) => {
+                CheckResult::new(id, Errored(format!("failed to check service {sname}: {e}")))
+            }
         }
     }
 }

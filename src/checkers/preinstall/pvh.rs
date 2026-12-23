@@ -1,5 +1,5 @@
 use crate::helpers::{
-    BaseHypervisor, CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    BaseHypervisor, CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{self, Errored, Failed, Passed},
     cpu::{extract_cpu_vendor, extract_flags, read_cpuinfo},
     host_executor::HostNamespaceExecutor,
@@ -93,7 +93,7 @@ impl PVHChecks {
     /// rdmsr 0xC0010114  # bit 4 = SVMDIS; must be 0
     /// ```
     async fn check_virtualization(&self) -> CheckResult {
-        let name = String::from("PVH Support");
+        let id = CheckId::PvhSupport;
 
         self.ensure_msr_modprobe().await;
 
@@ -101,18 +101,18 @@ impl PVHChecks {
             Ok(virt) => virt,
             Err(e) => {
                 error!("Error: {}", e);
-                return CheckResult::new(&name, Errored(e.to_string()));
+                return CheckResult::new(id, Errored(e.to_string()));
             }
         };
         let iommu_problem = match hardware_iommu_problem(&self.host_executor).await {
             Ok(iommu_problem) => iommu_problem,
             Err(e) => {
                 error!("Error: {}", e);
-                return CheckResult::new(&name, Errored(e.to_string()));
+                return CheckResult::new(id, Errored(e.to_string()));
             }
         };
 
-        CheckResult::new(&name, pvh_support(virt, &self.hypervisor, iommu_problem))
+        CheckResult::new(id, pvh_support(virt, &self.hypervisor, iommu_problem))
     }
 
     async fn discover_cpu_virtualization(&self) -> Result<VirtStatus> {

@@ -4,15 +4,10 @@ mod preinstall_cmd;
 
 use clap::{ArgAction, Args, Parser, Subcommand};
 use console::{Emoji, style};
-use edera_check::helpers::{
-    BaseHypervisor, CheckGroup, CheckGroupResult, RecordedOutput,
-    host_executor::HostNamespaceExecutor, report_file_name,
-};
+use edera_check::helpers::{BaseHypervisor, CheckGroup, host_executor::HostNamespaceExecutor};
+use edera_check::report::{self, RunEvent, RunReport};
 
-use anyhow::{Context, Result};
-use chrono::Utc;
-use flate2::{Compression, write::GzEncoder};
-use log::debug;
+use anyhow::{Context, Result, bail};
 use nix::unistd::Uid;
 use std::{
     fs,
@@ -158,95 +153,6 @@ async fn main() -> Result<()> {
     }
 }
 
-async fn create_gzip_from(base_path: PathBuf, host_executor: HostNamespaceExecutor) -> Result<()> {
-    let mut archive_path = base_path.clone();
-    archive_path.set_extension("tar.gz");
-
-    let collected = base_path.clone();
-    let targz_content = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
-        let mut buf = Vec::new();
-        {
-            let enc = GzEncoder::new(&mut buf, Compression::default());
-            let mut tar = tar::Builder::new(enc);
-            tar.append_dir_all(".", &base_path)
-                .context("failed to append to tar")?;
-            tar.into_inner()
-                .context("failed to finish tar")?
-                .finish()
-                .context("failed to finish gzip encoder")?;
-        }
-        Ok(buf)
-    })
-    .await??;
-
-    debug!("Read {} bytes of tar", targz_content.len());
-
-    let host_archive = archive_path.clone();
-    host_executor
-        .spawn_in_host_ns(async move {
-            // The report directory was created in this process's mount namespace, which in
-            // a container is not the host's.
-            if let Some(parent) = host_archive.parent() {
-                tokio::fs::create_dir_all(parent)
-                    .await
-                    .with_context(|| format!("could not create {} on host", parent.display()))?;
-            }
-            tokio::fs::write(&host_archive, targz_content)
-                .await
-                .with_context(|| format!("could not write {} to host", host_archive.display()))
-        })
-        .await??;
-
-    fs::remove_dir_all(&collected)
-        .with_context(|| format!("failed to remove results directory {}", collected.display()))?;
-
-    println!(
-        "{} {} Report saved: {}",
-        SPARKLE,
-        style("All Done!").green(),
-        style(archive_path.display()).cyan()
-    );
-    Ok(())
-}
-
-fn report_base_path(base_dir: PathBuf, hostname: &str, stage: &str) -> PathBuf {
-    let now = Utc::now();
-
-    base_dir.join(format!(
-        "edera-{}-report-{}-{}",
-        stage,
-        hostname,
-        now.format("%Y%m%d-%H%M%S")
-    ))
-}
-
-fn create_base_path(base_path: &Path) -> Result<()> {
-    fs::create_dir_all(base_path)
-        .with_context(|| format!("could not create {}", base_path.display()))?;
-    debug!("Writing all files to {}", base_path.to_string_lossy());
-    Ok(())
-}
-
-fn write_group_report(
-    group: Box<dyn CheckGroup>,
-    result: &CheckGroupResult,
-    path: &Path,
-) -> Result<()> {
-    let path = path.join(group.id());
-    fs::create_dir_all(&path).with_context(|| format!("could not create {}", path.display()))?;
-
-    for check in result.results.iter() {
-        let path = path.join(report_file_name(&check.name));
-        match check.output_to_record.as_ref() {
-            Some(RecordedOutput::Text(text)) => fs::write(&path, text),
-            Some(RecordedOutput::Streamed) => Ok(()),
-            None => fs::write(&path, format!("{}", check.result)),
-        }
-        .with_context(|| format!("failed to write to {}", path.display()))?;
-    }
-    Ok(())
-}
-
 /// Returns the hypervisor Edera runs on, picked the way protect-daemon picks its runtime: Xen
 /// when booted under Xen, otherwise KVM only if the KVM runtime was installed.
 async fn booted_under_edera(
@@ -271,4 +177,55 @@ async fn booted_under_edera(
         })
         .await
         .context("failed to check Edera boot status")
+}
+
+fn print_group_start(group: &dyn CheckGroup) {
+    println!(
+        "{} {} [{}] - {}",
+        style("Running Group").cyan(),
+        style(group.name()).cyan().bold(),
+        style(group.category()).white().bold(),
+        group.description()
+    );
+}
+
+fn print_report_saved(archive: &Path) {
+    println!(
+        "{} {} Report saved: {}",
+        SPARKLE,
+        style("All Done!").green(),
+        style(archive.display()).cyan()
+    );
+}
+
+fn print_event(event: RunEvent<'_>) {
+    match event {
+        RunEvent::Started(group) => print_group_start(group),
+        RunEvent::Finished(group) => {
+            group.result.log_individual_checks();
+            group.result.log_group(&group.category);
+        }
+    }
+}
+
+/// Prints where the report of a `stage` run is, and fails if a Required group did not pass.
+fn finish_run(run: &RunReport, stage: &str) -> Result<()> {
+    print_report_saved(&run.archive);
+
+    if !run.required_passed() {
+        bail!("Required {stage} checks did not pass");
+    }
+    Ok(())
+}
+
+/// Runs the groups of a `stage` run, prints their results, and fails if a Required group did
+/// not pass.
+async fn run_and_print(
+    groups: Vec<Box<dyn CheckGroup>>,
+    base_path: PathBuf,
+    host_executor: &HostNamespaceExecutor,
+    stage: &str,
+) -> Result<()> {
+    let run = report::run_groups(groups, base_path, host_executor, print_event).await?;
+    finish_run(&run, stage)
 }

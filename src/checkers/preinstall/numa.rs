@@ -1,5 +1,5 @@
 use crate::helpers::{
-    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckResult,
+    CheckGroup, CheckGroupCategory, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     host_executor::HostNamespaceExecutor,
 };
@@ -51,7 +51,7 @@ impl NUMAChecks {
     /// ls /sys/devices/system/node | grep -c '^node[0-9]'
     /// ```
     async fn check_numa(&self) -> CheckResult {
-        let name = String::from("NUMA Node Count");
+        let id = CheckId::NumaNodeCount;
 
         match self
             .host_executor
@@ -76,12 +76,12 @@ impl NUMAChecks {
             .await
         {
             Ok(Ok(count)) => {
-                CheckResult::new_with_output(&name, Passed, Some(format!("NUMA nodes: {count}")))
+                CheckResult::new_with_output(id, Passed, Some(format!("NUMA nodes: {count}")))
             }
-            Ok(Err(e)) => CheckResult::new(&name, Errored(e.to_string())),
+            Ok(Err(e)) => CheckResult::new(id, Errored(e.to_string())),
             Err(e) => {
                 debug!("Error: {}", e);
-                CheckResult::new(&name, Errored(e.to_string()))
+                CheckResult::new(id, Errored(e.to_string()))
             }
         }
     }

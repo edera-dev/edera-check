@@ -3,7 +3,7 @@ use std::path::Path;
 use std::result::Result::Ok;
 
 use crate::helpers::{
-    CheckGroup, CheckGroupResult, CheckResult,
+    CheckGroup, CheckGroupResult, CheckId, CheckResult,
     CheckResultValue::{Errored, Failed, Passed},
     cpu,
     host_executor::HostNamespaceExecutor,
@@ -26,7 +26,7 @@ impl KvmChecks {
     }
 
     async fn check_dev_kvm(&self) -> CheckResult {
-        let name = String::from("/dev/kvm check");
+        let id = CheckId::DevKvm;
 
         match self
             .host_executor
@@ -38,35 +38,34 @@ impl KvmChecks {
             })
             .await
         {
-            Ok(true) => CheckResult::new(&name, Passed),
-            Ok(false) => CheckResult::new(
-                &name,
-                Failed("/dev/kvm doesn't exist on the host".to_string()),
-            ),
+            Ok(true) => CheckResult::new(id, Passed),
+            Ok(false) => {
+                CheckResult::new(id, Failed("/dev/kvm doesn't exist on the host".to_string()))
+            }
             Err(e) => {
                 debug!("Error: {}", e);
-                CheckResult::new(&name, Errored(e.to_string()))
+                CheckResult::new(id, Errored(e.to_string()))
             }
         }
     }
 
     #[cfg(target_arch = "aarch64")]
     async fn has_modules(&self) -> CheckResult {
-        let name = String::from("Host has necessary kernel modules");
+        let id = CheckId::KvmModules;
         let required_modules: Vec<String> = vec!["vhost_vsock".to_string()];
 
-        kernel::check_modules(name, &self.host_executor, &required_modules).await
+        kernel::check_modules(id, &self.host_executor, &required_modules).await
     }
 
     #[cfg(target_arch = "x86_64")]
     async fn has_modules(&self) -> CheckResult {
-        let name = String::from("Host has necessary kernel modules");
+        let id = CheckId::KvmModules;
         let mut required_modules: Vec<String> = vec!["vhost_vsock".to_string()];
 
         let cpuinfo = match cpu::read_cpuinfo(&self.host_executor).await {
             Ok(info) => info,
             Err(e) => {
-                return CheckResult::new(&name, Errored(e.to_string()));
+                return CheckResult::new(id, Errored(e.to_string()));
             }
         };
 
@@ -82,14 +81,11 @@ impl KvmChecks {
                 required_modules.push("kvm_amd".to_string());
             }
             _ => {
-                return CheckResult::new(
-                    &name,
-                    Errored(format!("Unknown CPU vendor: {cpu_vendor}")),
-                );
+                return CheckResult::new(id, Errored(format!("Unknown CPU vendor: {cpu_vendor}")));
             }
         }
 
-        kernel::check_modules(name, &self.host_executor, &required_modules).await
+        kernel::check_modules(id, &self.host_executor, &required_modules).await
     }
 
     pub async fn run_all(&self) -> CheckGroupResult {
