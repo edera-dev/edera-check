@@ -7,6 +7,6 @@ COPY . .
 RUN ./hack/build/cargo.sh build --release --bin edera-check
 RUN mv ./target/$(./hack/build/target.sh)/release/edera-check /usr/sbin
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:b7787f1d3f29dcfb48730372d3515391ac3b218723201a765c94949922676099
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc
 ENTRYPOINT ["/usr/sbin/edera-check"]
 COPY --from=build /usr/sbin/edera-check /usr/sbin/edera-check
